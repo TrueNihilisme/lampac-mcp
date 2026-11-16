@@ -307,7 +307,22 @@ export function createCabinet(ctx) {
       return json(200, await ctx.readRows());
     }
     if (route === '/cub-log' && method === 'GET') return json(200, { requests: ctx.cubLog });
-    if (route === '/config' && method === 'GET') return json(200, { img_base: IMG_BASE, kinds: ctx.kinds, styles: ctx.styles });
+    // Posters go through the cabinet itself. IMG_BASE is usually a plain-http LAN address (Lampac's TMDB image proxy),
+    // and a page opened over https refuses to load http images (mixed content), so the browser never talks to it.
+    if (route === '/config' && method === 'GET') return json(200, { img_base: '/cabinet/api/img/', kinds: ctx.kinds, styles: ctx.styles });
+    const imgRoute = /^\/img\/(w\d{2,4}|original)\/([A-Za-z0-9_-]{5,60}\.(?:jpg|jpeg|png|webp))$/.exec(route);
+    if (imgRoute && method === 'GET') {
+      try {
+        const upstream = await fetch(`${IMG_BASE}${imgRoute[1]}/${imgRoute[2]}`, { signal: AbortSignal.timeout(10000) });
+        if (!upstream.ok) return ctx.sendText(res, upstream.status === 404 ? 404 : 502, 'Not Found');
+        const type = upstream.headers.get('content-type') || '';
+        const bytes = Buffer.from(await upstream.arrayBuffer());
+        if (!/^image\//.test(type) || bytes.length > 5_000_000) return ctx.sendText(res, 502, 'Bad Gateway');
+        return ctx.sendText(res, 200, bytes, type, { 'Cache-Control': 'private, max-age=86400' });
+      } catch {
+        return ctx.sendText(res, 502, 'Bad Gateway');
+      }
+    }
 
     return json(404, { error: 'Not Found' });
   }

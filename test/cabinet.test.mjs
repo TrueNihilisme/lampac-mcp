@@ -48,6 +48,7 @@ async function fakes(t) {
     if (url.pathname.startsWith('/gemini/models/') && url.pathname.endsWith(':generateContent')) {
       return send({ candidates: [{ content: { parts: [{ text: proposal }] } }] });
     }
+    if (url.pathname === '/img/w185/abc123.jpg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); }
     if (url.pathname.startsWith('/tmdb/search/')) {
       const q = url.searchParams.get('query');
       if (q === 'Real Movie' && url.pathname.endsWith('/movie')) return send({ results: [{ id: 11, title: 'Справжній фільм', original_title: 'Real Movie', poster_path: '/m.jpg', release_date: '2020-05-01' }] });
@@ -97,11 +98,15 @@ async function launch(t, fake, extraEnv = {}) {
     if (set) cookie = set.split(';')[0];
     return { status: res.status, body: await res.json().catch(() => null) };
   };
+  const raw = async (route) => {
+    const res = await fetch(`${base}/cabinet/api${route}`, { headers: cookie ? { Cookie: cookie } : {} });
+    return { status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), size: (await res.arrayBuffer()).byteLength };
+  };
   const unlock = async () => {
     await call('POST', '/login', { username: 'admin', password: 'admin' });
     await call('POST', '/password', { current: 'admin', next: 'a-better-password' });
   };
-  return { base, port, token, dir, call, unlock };
+  return { base, port, token, dir, call, raw, unlock };
 }
 
 test('cabinet: default admin, password change, users, static page', async (t) => {
@@ -246,4 +251,21 @@ test('cabinet: OpenAI-compatible presets, Ollama without a key, retry after 429,
   assert.equal(groqBody.max_completion_tokens, 2048);
   assert.equal(groqBody.reasoning_effort, 'low');
   assert.equal(groqBody.max_tokens, undefined);
+});
+
+test('cabinet: posters are proxied through the cabinet (https pages cannot load http images)', async (t) => {
+  const fake = await fakes(t);
+  const { call, raw, unlock } = await launch(t, fake, { TMDB_IMG_BASE: `${fake.base}/img/` });
+
+  assert.equal((await raw('/img/w185/abc123.jpg')).status, 401); // not an open proxy
+  await unlock();
+  assert.equal((await call('GET', '/config')).body.img_base, '/cabinet/api/img/');
+  const ok = await raw('/img/w185/abc123.jpg');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.type, 'image/jpeg');
+  assert.equal(ok.size, 4);
+  assert.match(ok.cache, /max-age=86400/);
+  assert.equal((await raw('/img/w185/missing1.jpg')).status, 404);
+  assert.equal((await raw('/img/w185/..%2F..%2Fx.jpg')).status, 404); // path is validated, nothing is forwarded
+  assert.equal((await raw('/img/w999999/abc123.jpg')).status, 404);
 });
