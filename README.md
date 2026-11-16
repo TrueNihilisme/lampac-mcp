@@ -8,6 +8,13 @@ CUB, Lampa's cloud service, so that Lampa's CUB requests stay on your network.
 
 ![Cabinet](docs/cabinet.jpg)
 
+<p>
+  <img src="docs/cabinet-rows.jpg" width="49%" alt="Rows: order, edit, regenerate from the idea">
+  <img src="docs/cabinet-ai.jpg" width="49%" alt="AI provider keys and models">
+</p>
+
+<sub>Screenshots are taken from a demo instance with invented rows and generated posters.</sub>
+
 Rows are stored by this service as JSON. It does not write to CUB, Lampac `catalog/card`, or Lampa's own data.
 
 ## What is included

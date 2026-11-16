@@ -76,6 +76,7 @@ async function start() {
   $('app').classList.remove('hidden');
   $('avatar').textContent = state.me.username.slice(0, 1);
   $('avatar').title = state.me.username;
+  $('me-name').textContent = state.me.username;
   if (state.me.default_password) return viewFirstPassword();
   await refresh();
   const view = location.hash.slice(1);
@@ -89,7 +90,7 @@ async function refresh() {
   $('nav-rows').textContent = state.rows.length || '';
   const ready = aiReady();
   const status = $('status');
-  status.className = `st hide-s ${ready ? '' : 'w'}`;
+  status.className = `st ${ready ? '' : 'w'}`;
   status.querySelector('span').textContent = ready ? `${providerLabel(ai.provider)} готовий` : 'ШІ не налаштовано';
 }
 
@@ -100,12 +101,6 @@ function aiReady() {
   if (info.key_required && !ai.keys[ai.provider]) return false;
   return !info.editable_base || Boolean(ai.bases[ai.provider]);
 }
-
-function tick() {
-  $('clock').textContent = new Date().toLocaleString('uk-UA', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-setInterval(tick, 30000);
-tick();
 
 function show(view) {
   state.view = view;
@@ -128,11 +123,25 @@ $('nav').addEventListener('click', (event) => {
 
 /* ---------- pieces ---------- */
 
-function hero(title, subtitle, chips) {
-  const bg = document.getElementById('hero-bg').innerHTML;
-  return `<div class="hero">${bg}<h1>${title}</h1><div class="d">${esc(subtitle)}</div>
-    ${chips ? `<div class="chips">${chips}</div>` : ''}</div>`;
+// Page header: big title, grey subtitle, optional status pill on the right.
+function hero(title, subtitle, pill) {
+  return `<div class="head"><div><h1>${title}</h1><p>${esc(subtitle)}</p></div>${pill ? `<div class="grow"></div>${pill}` : ''}</div>`;
 }
+
+// Line icons for tiles (stroke is set in CSS, nothing inline).
+const ICONS = {
+  rows: '<rect x="3" y="4" width="18" height="4" rx="1.5"/><rect x="3" y="10" width="18" height="4" rx="1.5"/><rect x="3" y="16" width="18" height="4" rx="1.5"/>',
+  idea: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"/>',
+  order: '<path d="M12 5v14M7 10l5-5 5 5M7 14l5 5 5-5"/>',
+  ai: '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+  mcp: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M15 12v2"/>',
+  users: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>',
+  cub: '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+};
+const tile = (name) => `<span class="tile"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg></span>`;
 
 function defaultPasswordBanner() {
   if (!state.me.default_password) return '';
@@ -175,28 +184,31 @@ function options(map, selected) {
 function viewHome() {
   const cards = state.rows.reduce((n, r) => n + (r.items || []).length, 0);
   const ai = state.ai;
-  const chips = [
-    `<div><i></i>${state.rows.length} рядів · ${cards} карток</div>`,
-    `<div><i class="${aiReady() ? '' : 'w'}"></i>${aiReady() ? `${esc(providerLabel(ai.provider))}: ${esc(ai.models[ai.provider])}` : 'ШІ не налаштовано'}</div>`,
-  ].join('');
+  const ready = aiReady();
   const date = new Date().toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+  const pill = `<span class="pill ${ready ? '' : 'w'}"><i></i>${ready ? `${esc(providerLabel(ai.provider))} готовий` : 'ШІ не налаштовано'}</span>`;
   main().innerHTML = `
-    ${hero(`<span>${esc(state.me.username)}, привіт!</span>`, `Сьогодні ${date}`, chips)}
+    ${hero(`${esc(state.me.username)}, привіт!`, `${date.replace(/\.$/, '')}. Ряди бачать усі пристрої з Lampa, зміни підтягуються після її перезапуску.`, pill)}
     ${defaultPasswordBanner()}
+    <div class="blk"><div class="stats">
+      <div class="stat"><small>Ряди</small><b>${state.rows.length}</b><span>на головній</span></div>
+      <div class="stat"><small>Картки</small><b>${cards}</b><span>у всіх рядах</span></div>
+      <div class="stat"><small>Модель ШІ</small><b class="${ready ? '' : 'warn'}">${ready ? esc(ai.models[ai.provider]) : '—'}</b><span>${ready ? esc(providerLabel(ai.provider)) : 'потрібен ключ'}</span></div>
+    </div></div>
     <div class="grid">
       <div class="blk c7">
-        <div class="bh"><span class="bi">▤</span><b>Ряди на головній</b><div class="r"><button class="lnk" data-act="goto" data-to="rows">Усі ряди</button></div></div>
+        <div class="bh"><b>Ряди на головній</b><div class="r"><button class="lnk" data-act="goto" data-to="rows">Усі ряди ›</button></div></div>
         ${state.rows.length ? state.rows.map(rowLine).join('') : '<div class="empty">Рядів ще нема. Почніть з нової ідеї.</div>'}
       </div>
       <div class="blk c5">
-        <div class="bh"><span class="bi">⚡</span><b>Швидкі дії</b></div>
+        <div class="bh"><b>Швидкі дії</b></div>
         <div class="qa">
-          <button data-act="goto" data-to="idea"><span class="q">✦</span>Нова ідея для ряду</button>
-          <button data-act="goto" data-to="rows"><span class="q">▤</span>Порядок рядів</button>
-          <button data-act="goto" data-to="ai"><span class="q">◈</span>Ключі Gemini / Groq</button>
-          <button data-act="goto" data-to="mcp"><span class="q">⌘</span>Токен MCP</button>
-          <button data-act="goto" data-to="users"><span class="q">◉</span>Пароль і користувачі</button>
-          <button data-act="goto" data-to="cub"><span class="q">⛨</span>Журнал CUB</button>
+          <button data-act="goto" data-to="idea">${tile('idea')}<span><b>Нова ідея</b><small>Ряд зі слів</small></span></button>
+          <button data-act="goto" data-to="rows">${tile('order')}<span><b>Порядок</b><small>Що вище на екрані</small></span></button>
+          <button data-act="goto" data-to="ai">${tile('ai')}<span><b>Ключі ШІ</b><small>Gemini, Groq та інші</small></span></button>
+          <button data-act="goto" data-to="mcp">${tile('mcp')}<span><b>Токен MCP</b><small>Доступ для асистента</small></span></button>
+          <button data-act="goto" data-to="users">${tile('users')}<span><b>Користувачі</b><small>Пароль і доступ</small></span></button>
+          <button data-act="goto" data-to="cub">${tile('cub')}<span><b>Журнал CUB</b><small>Що просила Lampa</small></span></button>
         </div>
       </div>
     </div>`;
@@ -212,7 +224,7 @@ function viewRows() {
       const regen = state.regen[row.id];
       return `<div class="blk" data-row="${esc(row.id)}">
         <div class="bh">
-          <span class="bi">${i + 1}</span><b>${esc(row.title)}</b>
+          <span class="ico">${i + 1}</span><b>${esc(row.title)}</b>
           <span class="tag">${esc(KIND[row.kind] || row.kind)}</span><span class="tag ${row.style === 'wide' ? 'wide' : ''}">${esc(STYLE[row.style])}</span>
           <div class="r">
             <button class="btn sm" data-act="move" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Вище">↑</button>
@@ -250,7 +262,7 @@ function viewIdea() {
     ${aiReady() ? '' : '<div class="banner">ШІ не налаштовано: додайте ключ і модель. <button class="btn sm pri" data-act="goto" data-to="ai">ШІ-провайдер</button></div>'}
     <div class="grid">
       <div class="blk c5">
-        <div class="bh"><span class="bi">✦</span><b>Ідея</b></div>
+        <div class="bh">${tile('idea')}<b>Ідея</b></div>
         <label class="f" for="idea-text">Що показати</label>
         <textarea class="inp" id="idea-text" maxlength="1000" placeholder="Наприклад: затишні осінні фільми з гарною українською озвучкою">${esc(p ? p.idea : '')}</textarea>
         <div class="fl">
@@ -264,7 +276,7 @@ function viewIdea() {
         <div class="msg" id="idea-msg"></div>
       </div>
       <div class="blk c7">
-        <div class="bh"><span class="bi">▦</span><b>Прев'ю</b></div>
+        <div class="bh">${tile('grid')}<b>Прев'ю</b></div>
         ${p && p.items ? `
           ${posters(p.items, true)}
           ${p.skipped.length ? `<div class="mut mt">Не знайдено в TMDB: ${esc(p.skipped.join(', '))}</div>` : ''}
@@ -328,7 +340,7 @@ function viewAi() {
         <div class="msg" id="ai-model-msg"></div>
       </div>
       <div class="blk c4">
-        <div class="bh"><span class="bi">ⓘ</span><b>Як це працює</b></div>
+        <div class="bh">${tile('info')}<b>Як це працює</b></div>
         <div class="mut">До провайдера йдуть лише ідея ряду й назви тайтлів. Ні історії переглядів, ні даних пристроїв.<br><br>
         Один ряд — один запит до ШІ. Точні безплатні ліміти — у кабінеті самого провайдера.<br><br>
         Ollama на власному сервері не відправляє нічого назовні.</div>
@@ -342,7 +354,7 @@ function viewMcp() {
     ${hero('<span>Доступ MCP</span>', 'Через MCP ШІ-асистент (наприклад, Claude Code) читає й змінює ряди.')}
     <div class="grid">
       <div class="blk c7">
-        <div class="bh"><span class="bi">⌘</span><b>Адреса</b></div>
+        <div class="bh">${tile('mcp')}<b>Адреса</b></div>
         <div class="secret">${esc(url)}</div>
         <div class="mut" id="mcp-info"></div>
         <hr class="sep">
@@ -351,7 +363,7 @@ function viewMcp() {
         <div id="mcp-new"></div>
       </div>
       <div class="blk c5">
-        <div class="bh"><span class="bi">ⓘ</span><b>Запис змін</b></div>
+        <div class="bh">${tile('info')}<b>Запис змін</b></div>
         <div class="mut">Змінювати ряди через MCP можна, лише якщо на сервері <span class="mono">MCP_ENABLE_WRITES=true</span>.
         Кожен виклик запису несе фразу-підтвердження; ваш MCP-клієнт має питати вас перед ним.</div>
       </div>
@@ -369,7 +381,7 @@ async function viewUsers() {
     ${defaultPasswordBanner()}
     <div class="grid">
       <div class="blk c6">
-        <div class="bh"><span class="bi">🔑</span><b>Мій пароль</b></div>
+        <div class="bh">${tile('key')}<b>Мій пароль</b></div>
         <label class="f" for="pw-cur">Поточний пароль</label><input class="inp" id="pw-cur" type="password" autocomplete="current-password">
         <label class="f" for="pw-new">Новий пароль (від 8 символів)</label><input class="inp" id="pw-new" type="password" autocomplete="new-password">
         <label class="f" for="pw-new2">Ще раз</label><input class="inp" id="pw-new2" type="password" autocomplete="new-password">
@@ -377,7 +389,7 @@ async function viewUsers() {
         <div class="msg" id="pw-msg"></div>
       </div>
       <div class="blk c6">
-        <div class="bh"><span class="bi">◉</span><b>Користувачі</b></div>
+        <div class="bh">${tile('users')}<b>Користувачі</b></div>
         <div id="users-list"><div class="empty"><span class="spin"></span></div></div>
         <hr class="sep">
         <div class="fl">
@@ -399,12 +411,12 @@ async function viewUsers() {
 // First login with the default password: nothing else works until it is changed (the server enforces it).
 function viewFirstPassword() {
   document.querySelectorAll('#nav .ni').forEach((b) => { b.disabled = true; b.classList.remove('on'); });
-  $('status').className = 'st hide-s w';
+  $('status').className = 'st w';
   $('status').querySelector('span').textContent = 'Потрібен новий пароль';
   main().innerHTML = `
     ${hero('<span>Спершу — новий пароль</span>', 'Ви увійшли з паролем за замовчуванням. Поки його не змінено, кабінет закритий.')}
     <div class="grid"><div class="blk c6">
-      <div class="bh"><span class="bi">🔑</span><b>Новий пароль</b></div>
+      <div class="bh">${tile('key')}<b>Новий пароль</b></div>
       <label class="f" for="pw-cur">Поточний пароль</label><input class="inp" id="pw-cur" type="password" autocomplete="current-password">
       <label class="f" for="pw-new">Новий пароль (від 8 символів)</label><input class="inp" id="pw-new" type="password" autocomplete="new-password">
       <label class="f" for="pw-new2">Ще раз</label><input class="inp" id="pw-new2" type="password" autocomplete="new-password">
@@ -417,7 +429,7 @@ async function viewCub() {
   main().innerHTML = `
     ${hero('<span>Журнал CUB</span>', 'Що Lampa просила в «CUB» через Lampac. Відповідає локальна заглушка, назовні нічого не йде.')}
     <div class="blk">
-      <div class="bh"><span class="bi">⛨</span><b>Останні запити</b><div class="r"><button class="lnk" data-act="cub-refresh">Оновити</button></div></div>
+      <div class="bh">${tile('cub')}<b>Останні запити</b><div class="r"><button class="lnk" data-act="cub-refresh">Оновити</button></div></div>
       <div id="cub-list"><div class="empty"><span class="spin"></span></div></div>
       <div class="mut mt">Лише шляхи, без параметрів запиту. Журнал живе до перезапуску сервера.</div>
     </div>`;
