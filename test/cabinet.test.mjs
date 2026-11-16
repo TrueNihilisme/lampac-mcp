@@ -134,6 +134,9 @@ test('cabinet: default admin, password change, users, static page', async (t) =>
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal((await fetch(`${base}/cabinet/..%2Fserver.mjs`)).status, 404);
+  const font = await fetch(`${base}/cabinet/inter-cyrillic-wght-normal.woff2`);
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
 });
 
 test('cabinet: keys stay on the server, generation drops invented titles, rows saved with idea', async (t) => {
@@ -146,6 +149,8 @@ test('cabinet: keys stay on the server, generation drops invented titles, rows s
   assert.equal(ai.body.keys.groq, true);
   assert.equal(ai.body.keys.openrouter, false);
   assert.equal(ai.body.info.ollama.editable_base, true);
+  assert.equal(ai.body.info.gemini.editable_base, false); // Gemini has its own API: no address field
+  assert.equal(ai.body.info.groq.editable_base, false);
   assert.equal(JSON.stringify(ai.body).includes('secret-'), false);
   assert.equal(JSON.stringify((await call('GET', '/ai')).body).includes('secret-'), false);
 

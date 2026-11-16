@@ -14,7 +14,7 @@ const LOGIN_MAX = 10;
 const USERNAME = /^[a-zA-Z0-9._-]{2,32}$/;
 // Posters in the cabinet: through the Lampac TMDB proxy when LAMPAC_URL is set, otherwise straight from TMDB.
 const IMG_BASE = (process.env.TMDB_IMG_BASE || (process.env.LAMPAC_URL ? `${process.env.LAMPAC_URL.replace(/\/+$/, '')}/tmdb/img/t/p/` : 'https://image.tmdb.org/t/p/'));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 export function createCabinet(ctx) {
   const DATA = path.dirname(ctx.collectionFile);
@@ -151,7 +151,9 @@ export function createCabinet(ctx) {
       keys: Object.fromEntries(PROVIDERS.map((p) => [p, Boolean(ai.keys?.[p])])),
       providers: PROVIDERS,
       info: Object.fromEntries(PROVIDERS.map((p) => [p, {
-        label: PROVIDER_INFO[p].label, key_required: PROVIDER_INFO[p].key, editable_base: !PROVIDER_INFO[p].base,
+        label: PROVIDER_INFO[p].label, key_required: PROVIDER_INFO[p].key, // Only providers declared with `base: null` (Ollama, custom) take an address in the cabinet. Gemini has no `base`
+// entry at all (its own API), and `!undefined` used to make it look "needs an address" and never "ready".
+        editable_base: PROVIDER_INFO[p].base === null,
         example: PROVIDER_INFO[p].example || '',
       }])),
     };
