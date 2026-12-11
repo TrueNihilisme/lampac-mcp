@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCabinet } from './cabinet.mjs';
+import { fillImages } from './ai.mjs';
 import { createTmdbProxy, TMDB_PREFIX } from './tmdb-proxy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -148,6 +149,7 @@ const tools = [
               first_air_date: { type: 'string', maxLength: 20 },
               overview: { type: 'string', maxLength: 2000 },
               vote_average: { type: 'number', minimum: 0, maximum: 10 },
+              genres: { type: 'array', maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 60 } },
             },
             required: ['id', 'media_type', 'title'],
           },
@@ -232,8 +234,9 @@ async function diagnoseTitle(args) {
   try {
     const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
     if (!response.ok) throw new Error(`Lampac returned HTTP ${response.status}.`);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error('Lampac returned an unexpected response shape.');
+    const body = await response.json();
+    const rows = Array.isArray(body) ? body : (body && Array.isArray(body.online) ? body.online : null);
+    if (!rows) throw new Error('Lampac returned an unexpected response shape.');
     return {
       title: args.title,
       tmdb_id: args.id,
@@ -280,7 +283,7 @@ function normalizeItems(list) {
         throw new Error('Each card needs a positive integer id, media_type movie/tv, and non-empty title.');
       }
       const limits = { original_title: 300, poster_path: 500, backdrop_path: 500, release_date: 20, first_air_date: 20, overview: 2000 };
-      if (Object.keys(item).some((key) => !['id', 'media_type', 'title', ...Object.keys(limits), 'vote_average'].includes(key))) {
+      if (Object.keys(item).some((key) => !['id', 'media_type', 'title', ...Object.keys(limits), 'vote_average', 'genres'].includes(key))) {
         throw new Error('Card contains an unsupported field.');
       }
       for (const [field, limit] of Object.entries(limits)) {
@@ -291,12 +294,18 @@ function normalizeItems(list) {
       if (item.vote_average !== undefined && (typeof item.vote_average !== 'number' || item.vote_average < 0 || item.vote_average > 10)) {
         throw new Error('vote_average must be between 0 and 10.');
       }
+      if (item.genres !== undefined) {
+        if (!Array.isArray(item.genres) || item.genres.length > 6 || item.genres.some((g) => typeof g !== 'string' || !g.trim() || g.length > 60)) {
+          throw new Error('Invalid card field: genres.');
+        }
+      }
       const key = `${item.media_type}:${item.id}`;
       if (ids.has(key)) throw new Error(`Duplicate card: ${key}.`);
       ids.add(key);
       const clean = { id: item.id, media_type: item.media_type, title: item.title.trim(), source: 'tmdb' };
       for (const field of Object.keys(limits)) if (item[field] !== undefined) clean[field] = item[field];
       if (item.vote_average !== undefined) clean.vote_average = item.vote_average;
+      if (item.genres !== undefined) clean.genres = item.genres.map((g) => g.trim());
       return clean;
   });
 }
@@ -459,10 +468,45 @@ const cabinet = createCabinet({
 });
 
 // TMDB for TV front-ends (Glint): the same base and key the row generator uses (see ai.mjs)
+const TMDB_IMG_BASE = (process.env.TMDB_IMG_BASE || (process.env.LAMPAC_URL ? `${process.env.LAMPAC_URL.replace(/\/+$/, '')}/tmdb/img/t/p/` : 'https://image.tmdb.org/t/p/'));
 const tmdbProxy = createTmdbProxy({
   base: process.env.TMDB_BASE || (process.env.LAMPAC_URL ? `${process.env.LAMPAC_URL.replace(/\/+$/, '')}/tmdb/api/3` : 'https://api.themoviedb.org/3'),
   key: process.env.TMDB_API_KEY || '',
 });
+
+const backfillAttempted = new Set();
+let backfillRunning = false;
+function scheduleBackfill() {
+  if (!process.env.TMDB_API_KEY || backfillRunning) return;
+  backfillRunning = true;
+  (async () => {
+    try {
+      const data = await readRows();
+      if (data.rows.length && await fillImages(data.rows, 150, backfillAttempted)) {
+        await saveCollection(data);
+      }
+    } catch { /* best-effort background backfill */ } finally {
+      backfillRunning = false;
+    }
+  })();
+}
+
+async function handleTmdbImg(req, res, url) {
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  if (req.method !== 'GET') return sendText(res, 405, 'GET only', 'text/plain; charset=utf-8', cors);
+  const m = /^\/api\/tmdb-img\/(w\d{2,4}|original)\/([A-Za-z0-9_-]{5,60}\.(?:jpg|jpeg|png|webp))$/.exec(url.pathname);
+  if (!m) return sendText(res, 404, 'Not Found', 'text/plain; charset=utf-8', cors);
+  try {
+    const upstream = await fetch(`${TMDB_IMG_BASE}${m[1]}/${m[2]}`, { signal: AbortSignal.timeout(10000) });
+    if (!upstream.ok) return sendText(res, upstream.status === 404 ? 404 : 502, 'Not Found', 'text/plain; charset=utf-8', cors);
+    const type = upstream.headers.get('content-type') || '';
+    const bytes = Buffer.from(await upstream.arrayBuffer());
+    if (!/^image\//.test(type) || bytes.length > 5_000_000) return sendText(res, 502, 'Bad Gateway', 'text/plain; charset=utf-8', cors);
+    return sendText(res, 200, bytes, type, { ...cors, 'Cache-Control': 'public, max-age=86400' });
+  } catch {
+    return sendText(res, 502, 'Bad Gateway', 'text/plain; charset=utf-8', cors);
+  }
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
@@ -472,9 +516,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === MCP_PATH) return await handleMcp(req, res);
     if (url.pathname.startsWith(CUB_PREFIX)) return await handleCub(req, res, url);
     if (url.pathname.startsWith(TMDB_PREFIX + '/')) return await tmdbProxy(req, res, url, sendJson, sendText);
+    if (url.pathname.startsWith('/api/tmdb-img/')) return await handleTmdbImg(req, res, url);
     if (req.method === 'GET' && url.pathname === '/api/cub-log') return sendJson(res, 200, { requests: cubLog });
     if (req.method === 'GET' && url.pathname === '/api/collection') {
-      return sendJson(res, 200, await readFeed(), { 'Access-Control-Allow-Origin': '*' });
+      const feed = await readFeed();
+      scheduleBackfill();
+      return sendJson(res, 200, feed, { 'Access-Control-Allow-Origin': '*' });
     }
     if (req.method === 'GET' && url.pathname === '/plugin.js') {
       const script = await fs.readFile(path.join(ROOT, 'plugin', 'lampac-mcp.js'));
@@ -495,4 +542,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('PORT must be a valid TCP port.');
   process.exit(1);
 }
-server.listen(port, host, () => console.log(`lampac-mcp listening on ${host}:${port}`));
+server.listen(port, host, () => {
+  console.log(`lampac-mcp listening on ${host}:${port}`);
+  setTimeout(scheduleBackfill, 1000).unref();
+});

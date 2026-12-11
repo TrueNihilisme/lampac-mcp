@@ -173,7 +173,7 @@ test('cabinet: keys stay on the server, generation drops invented titles, rows s
   const saved = await call('PUT', '/rows/movies-test', { title: 'Осінь', kind: 'movies', style: 'poster', idea: 'cosy autumn films', items: gen.body.items });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.rows[0].idea, 'cosy autumn films');
-  assert.deepEqual(Object.keys(saved.body.rows[0].items[0]).sort(), ['id', 'media_type', 'original_title', 'poster_path', 'source', 'title']);
+  assert.deepEqual(Object.keys(saved.body.rows[0].items[0]).sort(), ['id', 'media_type', 'original_title', 'poster_path', 'release_date', 'source', 'title']);
   const moved = await call('PUT', '/rows/movies-test', { title: 'Осінь 2' });
   assert.equal(moved.body.rows[0].title, 'Осінь 2');
   assert.equal(moved.body.rows[0].items.length, 2);

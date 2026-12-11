@@ -209,6 +209,9 @@ async function resolve(item) {
           original_title: found.original_title || found.original_name || '',
           poster_path: found.poster_path,
           backdrop_path: found.backdrop_path || undefined,
+          release_date: type === 'movie' ? (found.release_date || undefined) : undefined,
+          first_air_date: type === 'tv' ? (found.first_air_date || undefined) : undefined,
+          overview: found.overview ? String(found.overview).slice(0, 2000) : undefined,
           year: (found.release_date || found.first_air_date || '').slice(0, 4),
           vote_average: typeof found.vote_average === 'number' ? found.vote_average : undefined,
         };
@@ -251,20 +254,44 @@ export async function generateRow({ provider, key, model, idea, kind, count, bas
   return { items, skipped, proposed: proposed.length };
 }
 
-// Cards written without images (e.g. through MCP with only id and title) get poster and backdrop
-// from TMDB once; returns true when something changed. Without TMDB_API_KEY it does nothing.
-export async function fillImages(rows, limit = 40) {
+// Cards missing images or metadata (release date, overview, rating, genres) get enriched from TMDB;
+// returns true when something changed. Without TMDB_API_KEY it does nothing.
+export async function fillImages(rows, limit = 40, attempted = null) {
   if (!TMDB_API_KEY) return false;
   const missing = [];
-  for (const row of rows) for (const item of row.items || []) if (!item.poster_path) missing.push(item);
+  for (const row of rows) {
+    for (const item of row.items || []) {
+      const k = `${item.media_type}:${item.id}`;
+      if (attempted && attempted.has(k)) continue;
+      const needs = !item.poster_path || !item.backdrop_path ||
+        (!item.release_date && !item.first_air_date) || !item.overview ||
+        item.vote_average === undefined || !item.genres;
+      if (needs) missing.push(item);
+    }
+  }
   let changed = false;
-  for (const item of missing.slice(0, limit)) {
-    try {
-      const params = new URLSearchParams({ api_key: TMDB_API_KEY, language: TMDB_LANGUAGE });
-      const found = await fetchJson(`${TMDB_BASE}/${item.media_type === 'tv' ? 'tv' : 'movie'}/${item.id}?${params}`);
-      if (found?.poster_path) { item.poster_path = found.poster_path; changed = true; }
-      if (found?.backdrop_path && !item.backdrop_path) { item.backdrop_path = found.backdrop_path; changed = true; }
-    } catch { /* leave the card as it is */ }
+  const batch = missing.slice(0, limit);
+  for (let i = 0; i < batch.length; i += 4) {
+    await Promise.all(batch.slice(i, i + 4).map(async (item) => {
+      const k = `${item.media_type}:${item.id}`;
+      if (attempted) attempted.add(k);
+      try {
+        const type = item.media_type === 'tv' ? 'tv' : 'movie';
+        const params = new URLSearchParams({ api_key: TMDB_API_KEY, language: TMDB_LANGUAGE });
+        const found = await fetchJson(`${TMDB_BASE}/${type}/${item.id}?${params}`);
+        if (!found) return;
+        if (found.poster_path && !item.poster_path) { item.poster_path = found.poster_path; changed = true; }
+        if (found.backdrop_path && !item.backdrop_path) { item.backdrop_path = found.backdrop_path; changed = true; }
+        if (type === 'movie' && found.release_date && !item.release_date) { item.release_date = String(found.release_date).slice(0, 20); changed = true; }
+        if (type === 'tv' && found.first_air_date && !item.first_air_date) { item.first_air_date = String(found.first_air_date).slice(0, 20); changed = true; }
+        if (found.overview && !item.overview) { item.overview = String(found.overview).slice(0, 2000); changed = true; }
+        if (typeof found.vote_average === 'number' && item.vote_average === undefined) { item.vote_average = found.vote_average; changed = true; }
+        if (Array.isArray(found.genres) && found.genres.length && !item.genres) {
+          item.genres = found.genres.slice(0, 4).map((g) => String(g.name || '').trim()).filter(Boolean);
+          if (item.genres.length) changed = true;
+        }
+      } catch { /* leave the card as it is */ }
+    }));
   }
   return changed;
 }

@@ -24,7 +24,7 @@ async function freePort() {
   return port;
 }
 
-async function launch(t, writes = false, initial = null) {
+async function launch(t, writes = false, initial = null, extraEnv = {}) {
   const port = await freePort();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'lampac-mcp-test-'));
   const token = randomBytes(32).toString('hex');
@@ -42,6 +42,7 @@ async function launch(t, writes = false, initial = null) {
       COLLECTIONS_FILE: path.join(dir, 'collection.json'),
       LAMPAC_URL: '',
       LAMPAC_ROOT_PASSWORD: '',
+      ...extraEnv,
     },
   });
   let stderr = '';
@@ -143,7 +144,10 @@ test('approved row writes keep order, normalize cards and support delete', async
 
   const films = await call('set_ai_row', {
     id: 'films', title: 'Films', kind: 'movies', style: 'poster', approval_phrase: APPROVAL,
-    items: [{ id: 42, media_type: 'movie', title: 'Example', poster_path: '/poster.jpg' }],
+    items: [{
+      id: 42, media_type: 'movie', title: 'Example', poster_path: '/poster.jpg',
+      release_date: '2026-03-01', overview: 'A test film', vote_average: 8.4, genres: ['Драма', 'Фантастика'],
+    }],
   });
   assert.deepEqual(films.structuredContent, { ok: true, id: 'films', position: 0, items: 1, rows: 1 });
   await call('set_ai_row', { id: 'series', title: 'Series', kind: 'series', style: 'wide', items: [], approval_phrase: APPROVAL });
@@ -153,7 +157,10 @@ test('approved row writes keep order, normalize cards and support delete', async
   let feed = await (await fetch(`${base}/api/collection`)).json();
   assert.deepEqual(feed.rows.map((r) => [r.id, r.kind, r.style]), [['series', 'series', 'wide'], ['films', 'movies', 'poster']]);
   assert.equal(feed.title, 'Series');
-  assert.deepEqual(feed.rows[1].items[0], { id: 42, media_type: 'movie', title: 'Example', source: 'tmdb', poster_path: '/poster.jpg' });
+  assert.deepEqual(feed.rows[1].items[0], {
+    id: 42, media_type: 'movie', title: 'Example', source: 'tmdb', poster_path: '/poster.jpg',
+    release_date: '2026-03-01', overview: 'A test film', vote_average: 8.4, genres: ['Драма', 'Фантастика'],
+  });
 
   assert.equal((await call('delete_ai_row', { id: 'series', approval_phrase: APPROVAL })).structuredContent.rows, 1);
   feed = await (await fetch(`${base}/api/collection`)).json();
@@ -186,4 +193,36 @@ test('local CUB stand-in answers without forwarding and logs paths only', async 
   const paths = log.requests.map((r) => r.path);
   assert.deepEqual(paths, ['/api/discuss/get/tv_209867/1/uk', '/plugin/shots', '/api/lampa/logs/write', '/api/reactions/get/movie_1']);
   assert.equal(JSON.stringify(log).includes('device-secret'), false);
+});
+
+test('inspect_title_sources handles NextGen {online} shape and /api/tmdb-img proxies images', async (t) => {
+  const upstream = http.createServer((req, res) => {
+    if (req.url.startsWith('/lite/events')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ life: false, online: [{ name: 'UaKino', show: true }, { name: 'KlonFUN', show: false }] }));
+      return;
+    }
+    if (req.url === '/tmdb/img/t/p/w342/poster123.jpg') {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      return;
+    }
+    res.writeHead(404); res.end('not found');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => upstream.close());
+  const mockUrl = `http://127.0.0.1:${upstream.address().port}`;
+
+  const { base, token } = await launch(t, false, null, { LAMPAC_URL: mockUrl });
+  const r = await (await rpc(base, token, {
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'inspect_title_sources', arguments: { id: 42, media_type: 'movie', title: 'Test' } },
+  })).json();
+  assert.deepEqual(r.result.structuredContent.sources, [{ name: 'UaKino', available: true }, { name: 'KlonFUN', available: false }]);
+
+  const img = await fetch(`${base}/api/tmdb-img/w342/poster123.jpg`);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('access-control-allow-origin'), '*');
+  assert.equal((await fetch(`${base}/api/tmdb-img/bad/../secret.jpg`)).status, 404);
 });

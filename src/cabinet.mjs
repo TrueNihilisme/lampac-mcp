@@ -159,7 +159,7 @@ export function createCabinet(ctx) {
     };
   }
 
-  const CARD_FIELDS = ['id', 'media_type', 'title', 'original_title', 'poster_path', 'backdrop_path', 'vote_average'];
+  const CARD_FIELDS = ['id', 'media_type', 'title', 'original_title', 'poster_path', 'backdrop_path', 'release_date', 'first_air_date', 'overview', 'vote_average', 'genres'];
   const pickCard = (item) => Object.fromEntries(CARD_FIELDS.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
 
   async function api(req, res, route, user) {
